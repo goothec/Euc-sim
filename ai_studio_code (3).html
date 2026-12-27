@@ -1,0 +1,2494 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EUC Simulator — Symulator Monocykla Elektrycznego (MediaPipe + Three.js)</title>
+  <style>
+    :root {
+      --bg-panel: rgba(12, 17, 26, 0.78);
+      --bg-panel-solid: #0f1520;
+      --border-panel: rgba(255, 255, 255, 0.14);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --yellow: #eab308;
+      --red: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      overflow: hidden;
+      background: #0a0f18;
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    /* Wspólny styl paneli HUD */
+    .hud-panel {
+      background: var(--bg-panel);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--border-panel);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Góra środek: Telemetria okrążenia i strefa */
+    #top-bar {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 10px 18px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    .zone-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      font-size: 11px;
+    }
+
+    .zone-pill.brake {
+      background: rgba(239, 68, 68, 0.25);
+      border-color: rgba(239, 68, 68, 0.7);
+      color: #fca5a5;
+      animation: pulse-fast 0.6s infinite alternate;
+    }
+
+    .lap-stat {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .lap-stat .label {
+      font-size: 10px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    .lap-stat .val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* Góra lewo: Szybka instrukcja sterowania */
+    #controls-hint {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      padding: 10px 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      max-width: 265px;
+    }
+
+    #controls-hint .title {
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 3px;
+      font-size: 12px;
+    }
+
+    #controls-hint kbd {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: monospace;
+      font-size: 11px;
+    }
+
+    /* Góra prawo: Przyciski akcji */
+    #top-actions {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 15;
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn {
+      background: var(--bg-panel);
+      backdrop-filter: blur(10px);
+      color: var(--text-main);
+      border: 1px solid var(--border-panel);
+      border-radius: 10px;
+      padding: 9px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: rgba(30, 41, 59, 0.9);
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+
+    .btn.primary {
+      background: rgba(14, 165, 233, 0.25);
+      border-color: rgba(56, 189, 248, 0.6);
+      color: #e0f2fe;
+    }
+
+    .btn.primary:hover {
+      background: rgba(14, 165, 233, 0.4);
+    }
+
+    .btn.active {
+      background: rgba(34, 197, 94, 0.22);
+      border-color: rgba(34, 197, 94, 0.6);
+      color: #bbf7d0;
+    }
+
+    /* Komunikat strefy / zdarzenia */
+    #event-banner {
+      position: fixed;
+      top: 80px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      padding: 10px 20px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 14px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      text-align: center;
+    }
+
+    #event-banner.visible {
+      opacity: 1;
+    }
+
+    /* Dół środek: Główny kokpit EUC (Prędkość, PWM, Poziomica) */
+    #bottom-hud {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      padding: 14px 22px;
+    }
+
+    .speed-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-width: 105px;
+    }
+
+    .speed-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 44px;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -1px;
+    }
+
+    .speed-unit {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .tiltback-badge {
+      margin-top: 5px;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(239, 68, 68, 0.28);
+      border: 1px solid var(--red);
+      color: #fecaca;
+      display: none;
+    }
+
+    .tiltback-badge.active {
+      display: inline-block;
+      animation: pulse-fast 0.35s infinite alternate;
+    }
+
+    /* Pasek PWM */
+    .pwm-box {
+      width: 240px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .pwm-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .pwm-header .pwm-pct {
+      font-family: ui-monospace, monospace;
+      font-size: 18px;
+    }
+
+    .pwm-track {
+      position: relative;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 9px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .pwm-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.06s linear, background-color 0.12s ease;
+      border-radius: 8px;
+    }
+
+    /* Znaczniki 80% (alarm) i 90% (tilt-back) */
+    .pwm-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.55);
+      z-index: 2;
+    }
+
+    .pwm-sub {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    /* Ostrzeżenie PWM na krawędziach ekranu */
+    #pwm-screen-alert {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      box-shadow: inset 0 0 0 rgba(239, 68, 68, 0);
+      transition: box-shadow 0.12s ease;
+    }
+
+    #pwm-screen-alert.warn {
+      box-shadow: inset 0 0 65px rgba(239, 68, 68, 0.45);
+    }
+
+    #pwm-screen-alert.critical {
+      box-shadow: inset 0 0 110px rgba(239, 68, 68, 0.78);
+    }
+
+    /* Poziomica / krzyżyk Pitch & Roll */
+    .attitude-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .reticle {
+      position: relative;
+      width: 74px;
+      height: 74px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+
+    .reticle-axis-h,
+    .reticle-axis-v {
+      position: absolute;
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    .reticle-axis-h {
+      left: 6px;
+      right: 6px;
+      top: 50%;
+      height: 1px;
+    }
+
+    .reticle-axis-v {
+      top: 6px;
+      bottom: 6px;
+      left: 50%;
+      width: 1px;
+    }
+
+    .reticle-deadzone {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      border: 1px dashed rgba(56, 189, 248, 0.5);
+      width: 12px;
+      height: 12px;
+    }
+
+    .reticle-dot-raw {
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.35);
+      transform: translate(-50%, -50%);
+      left: 50%;
+      top: 50%;
+    }
+
+    .reticle-dot {
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid #fff;
+      box-shadow: 0 0 8px var(--accent);
+      transform: translate(-50%, -50%);
+      left: 50%;
+      top: 50%;
+    }
+
+    .attitude-vals {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      min-width: 78px;
+    }
+
+    /* Podgląd kamery w lewym dolnym rogu */
+    #camera-widget {
+      position: fixed;
+      bottom: 16px;
+      left: 14px;
+      z-index: 12;
+      width: 244px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .cam-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #070b12;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    #webcam-video,
+    #pose-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      /* Lustrzane odbicie dla intuicyjnego podglądu użytkownika */
+      transform: scaleX(-1);
+    }
+
+    #cam-fallback-msg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 12px;
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(9, 14, 23, 0.9);
+      z-index: 3;
+      line-height: 1.4;
+    }
+
+    .cam-status-pill {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      z-index: 4;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .calib-progress-wrap {
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11px;
+      color: #fde047;
+      font-weight: 600;
+    }
+
+    .calib-progress-wrap.active {
+      display: flex;
+    }
+
+    .calib-bar {
+      height: 5px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .calib-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #fde047;
+    }
+
+    /* Chowany panel boczny z suwakami */
+    #settings-drawer {
+      position: fixed;
+      top: 64px;
+      right: 14px;
+      z-index: 20;
+      width: 295px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      transform: translateX(330px);
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #settings-drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-title {
+      font-size: 14px;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border-panel);
+      padding-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+
+    .slider-row label {
+      display: flex;
+      justify-content: space-between;
+      color: #cbd5e1;
+    }
+
+    .slider-row label span {
+      font-family: ui-monospace, monospace;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .slider-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #cbd5e1;
+      padding-top: 2px;
+    }
+
+    /* Ekran Cut-out */
+    #cutout-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(127, 29, 29, 0.55);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #cutout-overlay.active {
+      display: flex;
+    }
+
+    .cutout-card {
+      background: #140c10;
+      border: 2px solid var(--red);
+      border-radius: 18px;
+      padding: 28px 34px;
+      text-align: center;
+      max-width: 420px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+    }
+
+    .cutout-card h2 {
+      color: #f87171;
+      font-size: 28px;
+      margin-bottom: 10px;
+      letter-spacing: 0.5px;
+    }
+
+    .cutout-card p {
+      color: #cbd5e1;
+      font-size: 14px;
+      line-height: 1.5;
+      margin-bottom: 18px;
+    }
+
+    @keyframes pulse-fast {
+      from { opacity: 0.75; }
+      to { opacity: 1; }
+    }
+
+    @media (max-width: 900px) {
+      #controls-hint { display: none; }
+      #bottom-hud { gap: 12px; padding: 10px 14px; }
+      .pwm-box { width: 160px; }
+      #camera-widget { width: 180px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Kontener sceny Three.js -->
+  <div id="canvas-container"></div>
+
+  <!-- Czerwona poświata ekranu przy wysokim PWM -->
+  <div id="pwm-screen-alert"></div>
+
+  <!-- Instrukcja klawiatury i wskazówka kamery -->
+  <div id="controls-hint" class="hud-panel">
+    <div class="title">Sterowanie EUC</div>
+    <div>Kamera: pochylenie przód/tył (<b>pitch</b>) i przechył (<b>roll</b>). Kamera może stać na wprost lub pod skosem 30–45°.</div>
+    <div style="margin-top:4px; color:#cbd5e1;">
+      Klawiatura: <kbd>W</kbd><kbd>S</kbd> / <kbd>↑</kbd><kbd>↓</kbd> gaz/hamulec ·
+      <kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> skręt ·
+      <kbd>C</kbd>/<kbd>Shift</kbd> kolana · <kbd>Spacja</kbd> restart
+    </div>
+  </div>
+
+  <!-- Górny pasek okrążenia i strefy -->
+  <div id="top-bar" class="hud-panel">
+    <div id="zone-badge" class="zone-pill">Prosta startowa</div>
+    <div class="lap-stat">
+      <span class="label">Okrążenie</span>
+      <span id="hud-lap" class="val">1</span>
+    </div>
+    <div class="lap-stat">
+      <span class="label">Czas</span>
+      <span id="hud-time" class="val">00:00.00</span>
+    </div>
+    <div class="lap-stat">
+      <span class="label">Najlepsze</span>
+      <span id="hud-best" class="val">--:--.--</span>
+    </div>
+    <div class="lap-stat">
+      <span class="label">Pachołki / Kara</span>
+      <span id="hud-cones" class="val">0 (+0.0s)</span>
+    </div>
+  </div>
+
+  <!-- Prawy górny róg: szybkie przyciski -->
+  <div id="top-actions">
+    <button id="btn-view" class="btn" title="Przełącz widok 3PP / FPV [V]">Widok: 3PP [V]</button>
+    <button id="btn-audio" class="btn active" title="Dźwięk PWM [M]">Dźwięk: ON [M]</button>
+    <button id="btn-reset" class="btn" title="Reset na linię startu [R]">Reset [R]</button>
+    <button id="btn-settings" class="btn primary" title="Panel ustawień [Tab]">Ustawienia ⚙</button>
+  </div>
+
+  <!-- Komunikaty dynamiczne (strefa hamowania, pachołek, okrążenie) -->
+  <div id="event-banner" class="hud-panel"></div>
+
+  <!-- Główny dolny HUD: Prędkość, PWM, Poziomica -->
+  <div id="bottom-hud" class="hud-panel">
+    <div class="speed-box">
+      <div id="hud-speed" class="speed-val">0</div>
+      <div class="speed-unit">km/h</div>
+      <div id="hud-tiltback" class="tiltback-badge">TILT-BACK!</div>
+    </div>
+
+    <div class="pwm-box">
+      <div class="pwm-header">
+        <span>PWM SILNIKA</span>
+        <span id="hud-pwm-val" class="pwm-pct" style="color: var(--green);">0%</span>
+      </div>
+      <div class="pwm-track">
+        <div id="hud-pwm-fill" class="pwm-fill"></div>
+        <!-- Znacznik 80% (alarm) i 90% (tilt-back) -->
+        <div class="pwm-marker" style="left: 80%;" title="Alarm 80%"></div>
+        <div class="pwm-marker" style="left: 90%; background:#fca5a5;" title="Tilt-back 90%"></div>
+      </div>
+      <div class="pwm-sub">
+        <span>0%</span>
+        <span>65%</span>
+        <span style="color:#fde047;">80% Alarm</span>
+        <span style="color:#f87171;">90% TB</span>
+      </div>
+    </div>
+
+    <div class="attitude-box">
+      <div class="reticle" title="Wskaźnik przechyłu Pitch / Roll">
+        <div class="reticle-axis-h"></div>
+        <div class="reticle-axis-v"></div>
+        <div id="reticle-deadzone" class="reticle-deadzone"></div>
+        <div id="reticle-dot-raw" class="reticle-dot-raw"></div>
+        <div id="reticle-dot" class="reticle-dot"></div>
+      </div>
+      <div class="attitude-vals">
+        <div>P: <span id="hud-pitch">0.00</span></div>
+        <div>R: <span id="hud-roll">0.00</span></div>
+        <div>Kolana: <span id="hud-knee">0%</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lewy dolny róg: Podgląd kamery + szkielet MediaPipe + Kalibracja -->
+  <div id="camera-widget" class="hud-panel">
+    <div class="cam-frame">
+      <video id="webcam-video" autoplay playsinline muted></video>
+      <canvas id="pose-canvas"></canvas>
+      <div id="cam-status" class="cam-status-pill">Inicjalizacja...</div>
+      <div id="cam-fallback-msg" style="display:none;"></div>
+    </div>
+    <div id="calib-progress" class="calib-progress-wrap">
+      <span id="calib-text">Kalibracja zera: stój prosto... 2.0s</span>
+      <div class="calib-bar"><div id="calib-bar-fill" class="calib-bar-fill"></div></div>
+    </div>
+    <button id="btn-calibrate" class="btn primary" style="width:100%;">Kalibracja zera (2s)</button>
+  </div>
+
+  <!-- Chowany panel boczny z suwakami -->
+  <aside id="settings-drawer" class="hud-panel">
+    <div class="drawer-title">
+      <span>Parametry sterowania i EUC</span>
+      <button id="btn-close-settings" class="btn" style="padding:3px 8px;">✕</button>
+    </div>
+
+    <div class="slider-row">
+      <label>Czułość Pitch (przód/tył) <span id="val-pitch-sens">1.20</span></label>
+      <input id="sl-pitch-sens" type="range" min="0.4" max="2.5" step="0.05" value="1.20" />
+    </div>
+
+    <div class="slider-row">
+      <label>Czułość Roll (skręt) <span id="val-roll-sens">1.30</span></label>
+      <input id="sl-roll-sens" type="range" min="0.4" max="2.5" step="0.05" value="1.30" />
+    </div>
+
+    <div class="slider-row">
+      <label>Martwa strefa (Deadzone) <span id="val-deadzone">0.08</span></label>
+      <input id="sl-deadzone" type="range" min="0.00" max="0.25" step="0.01" value="0.08" />
+    </div>
+
+    <div class="slider-row">
+      <label>Wygładzanie EMA (filtr) <span id="val-ema">0.22</span></label>
+      <input id="sl-ema" type="range" min="0.05" max="0.65" step="0.01" value="0.22" />
+    </div>
+
+    <div class="slider-row">
+      <label>Maks. prędkość koła <span id="val-max-speed">45 km/h</span></label>
+      <input id="sl-max-speed" type="range" min="30" max="60" step="1" value="45" />
+    </div>
+
+    <div class="checkbox-row">
+      <label for="chk-invert-roll">Odwróć oś skrętu (Roll)</label>
+      <input id="chk-invert-roll" type="checkbox" />
+    </div>
+
+    <button id="btn-retry-cam" class="btn" style="width:100%;">Uruchom ponownie kamerę</button>
+  </aside>
+
+  <!-- Modal po Cut-out -->
+  <div id="cutout-overlay">
+    <div class="cutout-card">
+      <h2>⚡ CUT-OUT!</h2>
+      <p>
+        Zapotrzebowanie na moc przekroczyło <b>100% PWM</b> przez ponad 0,5 s.
+        Silnik odciął zasilanie przy <b id="cutout-speed">0</b> km/h!
+        Pamiętaj, by reagować na alarm 80% i tilt-back przy 90%.
+      </p>
+      <button id="btn-cutout-restart" class="btn primary" style="padding:12px 24px; font-size:15px;">
+        Restartuj jazdę [Spacja]
+      </button>
+    </div>
+  </div>
+
+  <!-- Główny skrypt modułowy (Three.js + MediaPipe PoseLandmarker) -->
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+    import { PoseLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.20/vision_bundle.mjs';
+
+    // =========================================================================
+    // 1. KONFIGURACJA I STAN APLIKACJI
+    // =========================================================================
+    const config = {
+      pitchSens: 1.20,
+      rollSens: 1.30,
+      deadzone: 0.08,
+      emaAlpha: 0.22,        // Mniejsza wartość = mocniejsze wygładzanie (wolniejsza reakcja)
+      maxSpeedKmh: 45,
+      invertRoll: false,
+      audioEnabled: true,
+      cameraMode: '3PP'      // '3PP' lub 'FPV'
+    };
+
+    const TRACK = {
+      halfWidth: 4.5,        // Szerokość drogi = 9 m
+      curveRadius: 35,       // Promień łuków północnego i południowego
+      eastX: 70,             // Współrzędna X prostej powrotnej (2 * 35)
+      zMin: -100,
+      zMax: 100,
+      startZ: 30,            // Linia start/meta na prostej zachodniej (x = 0, z = 30)
+      totalLength: 2 * 200 + 2 * Math.PI * 35 // ~619.91 m
+    };
+
+    // Stan wejścia (surowe i przefiltrowane sygnały z kamery / klawiatury)
+    const inputState = {
+      cameraActive: false,
+      poseDetected: false,
+      rawPitch: 0,
+      rawRoll: 0,
+      rawKnee: 0,
+      emaPitch: 0,
+      emaRoll: 0,
+      emaKnee: 0,
+      pitch: 0,              // Po deadzone i czułości, zakres [-1, 1]
+      roll: 0,               // Po deadzone i czułości, zakres [-1, 1]
+      kneeBend: 0,           // [0, 1]
+      prevPitch: 0,
+      // Kalibracja zera (2s)
+      isCalibrating: false,
+      calibStartTime: 0,
+      calibSamples: [],
+      neutralPitch3D: 0.0,
+      neutralRoll: 0.0,
+      neutralShoulderWidth2D: 0.18,
+      neutralKneeRatio: 0.96,
+      // Klawiatura
+      keys: {}
+    };
+
+    // Stan fizyki EUC
+    const euc = {
+      x: 0,
+      y: 0,
+      z: TRACK.startZ + 3,   // Start tuż przed linią startową
+      heading: 0,            // 0 = kierunek -Z (północ)
+      speed: 0,              // m/s
+      accel: 0,              // m/s^2
+      rollAngle: 0,          // Aktualny kąt przechyłu w rad
+      turnRate: 0,           // Aktualna prędkość kątowa skrętu (rad/s)
+      pitchVisual: 0,        // Wizualne pochylenie przód/tył (uwzględnia tilt-back)
+      suspOffset: 0,         // Pionowe ugięcie zawieszenia na progach
+      suspVel: 0,
+      pwm: 0,                // 0..100 %
+      tiltBackActive: false,
+      cutOut: false,
+      cutOutTimer: 0,        // Czas trwania PWM >= 100%
+      cutOutFallAngle: 0,
+      offTrack: false
+    };
+
+    // Stan okrążenia, stref i przeszkód
+    const race = {
+      lap: 1,
+      lapTime: 0,
+      bestTime: null,
+      penaltyTime: 0,
+      conesHit: 0,
+      prevProgress: 0,
+      checkpoints: { c1: false, c2: false, c3: false },
+      enteredBrakeZone: false,
+      brakingEvaluated: false,
+      minBrakeSpeedKmh: 999,
+      lastZoneName: '',
+      bannerTimer: 0
+    };
+
+    // =========================================================================
+    // 2. SYNTEZATOR WEB AUDIO API (Ostrzeżenia PWM, silnik, kolizje)
+    // =========================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.motorOsc = null;
+        this.motorGain = null;
+        this.lastBeepTime = 0;
+        this.initialized = false;
+      }
+
+      unlock() {
+        if (!config.audioEnabled) return;
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          this._setupMotorHum();
+          this.initialized = true;
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      _setupMotorHum() {
+        this.motorOsc = this.ctx.createOscillator();
+        this.motorGain = this.ctx.createGain();
+        this.motorOsc.type = 'triangle';
+        this.motorOsc.frequency.value = 90;
+        this.motorGain.gain.value = 0;
+        this.motorOsc.connect(this.motorGain);
+        this.motorGain.connect(this.ctx.destination);
+        this.motorOsc.start();
+      }
+
+      update(speedAbsMs, pwm, nowSec) {
+        if (!this.ctx || !config.audioEnabled || this.ctx.state !== 'running') {
+          if (this.motorGain) this.motorGain.gain.setTargetAtTime(0, this.ctx?.currentTime || 0, 0.05);
+          return;
+        }
+
+        const t = this.ctx.currentTime;
+        // Subtelny świst silnika zależny od prędkości
+        const targetFreq = 85 + speedAbsMs * 16;
+        const targetGain = euc.cutOut ? 0 : Math.min(0.035, speedAbsMs * 0.0022);
+        this.motorOsc.frequency.setTargetAtTime(targetFreq, t, 0.05);
+        this.motorGain.gain.setTargetAtTime(targetGain, t, 0.05);
+
+        if (euc.cutOut) return;
+
+        // Alarm PWM > 80% oraz krytyczny > 90%
+        if (pwm > 90) {
+          if (nowSec - this.lastBeepTime > 0.14) {
+            this.playBeep(1380, 0.065, 0.13);
+            this.lastBeepTime = nowSec;
+          }
+        } else if (pwm > 80) {
+          if (nowSec - this.lastBeepTime > 0.34) {
+            this.playBeep(920, 0.075, 0.09);
+            this.lastBeepTime = nowSec;
+          }
+        }
+      }
+
+      playBeep(freq = 900, duration = 0.08, volume = 0.1) {
+        if (!this.ctx || !config.audioEnabled || this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(volume, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + duration + 0.01);
+      }
+
+      playConeHit() {
+        if (!this.ctx || !config.audioEnabled || this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(220, t);
+        osc.frequency.exponentialRampToValueAtTime(65, t + 0.16);
+        gain.gain.setValueAtTime(0.18, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.2);
+      }
+
+      playCutOut() {
+        if (!this.ctx || !config.audioEnabled || this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(420, t);
+        osc.frequency.exponentialRampToValueAtTime(45, t + 0.55);
+        gain.gain.setValueAtTime(0.22, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.62);
+      }
+    }
+
+    const sound = new SoundEngine();
+
+    // =========================================================================
+    // 3. SCENA 3D (THREE.JS), MODEL EUC/KIEROWCY ORAZ TOR TESTOWY
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x9bd3ef, 0.0032);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 600);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // Oświetlenie: niebo + dynamiczne światło słoneczne podążające za graczem
+    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3f6212, 0.75);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 160;
+    const shadowBound = 42;
+    sunLight.shadow.camera.left = -shadowBound;
+    sunLight.shadow.camera.right = shadowBound;
+    sunLight.shadow.camera.top = shadowBound;
+    sunLight.shadow.camera.bottom = -shadowBound;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    // Podłoże (trawa wokół toru)
+    const groundGeo = new THREE.PlaneGeometry(800, 800);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b6e28, roughness: 0.95 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(35, -0.02, 0);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Funkcja pomocnicza do tworzenia tekstur znaków / napisów na tablicach i asfalcie
+    function createTextTexture(text, bgColor, textColor, width = 512, height = 160, fontSize = 56) {
+      const c = document.createElement('canvas');
+      c.width = width;
+      c.height = height;
+      const g = c.getContext('2d');
+      g.fillStyle = bgColor;
+      g.fillRect(0, 0, width, height);
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 6;
+      g.strokeRect(6, 6, width - 12, height - 12);
+      g.fillStyle = textColor;
+      g.font = `bold ${fontSize}px sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(text, width / 2, height / 2);
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    // Budowa zamkniętego toru testowego (kształt stadionu: 2 proste 200 m + 2 łuki R = 35 m)
+    const slalomCones = [];
+    const speedBumps = [];
+
+    function buildTestTrack() {
+      const roadGroup = new THREE.Group();
+      const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.85, metalness: 0.05 });
+      const curbWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+      const curbRedMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+
+      // 1. Dwie proste (x = 0 i x = 70, długość 200 m)
+      const straightGeo = new THREE.PlaneGeometry(TRACK.halfWidth * 2, 200);
+      const westRoad = new THREE.Mesh(straightGeo, asphaltMat);
+      westRoad.rotation.x = -Math.PI / 2;
+      westRoad.position.set(0, 0.0, 0);
+      westRoad.receiveShadow = true;
+      roadGroup.add(westRoad);
+
+      const eastRoad = new THREE.Mesh(straightGeo, asphaltMat);
+      eastRoad.rotation.x = -Math.PI / 2;
+      eastRoad.position.set(TRACK.eastX, 0.0, 0);
+      eastRoad.receiveShadow = true;
+      roadGroup.add(eastRoad);
+
+      // Przerywana linia środkowa na prostych
+      const dashMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 });
+      const dashGeo = new THREE.PlaneGeometry(0.18, 3.2);
+      for (let z = -96; z <= 96; z += 8) {
+        const d1 = new THREE.Mesh(dashGeo, dashMat);
+        d1.rotation.x = -Math.PI / 2;
+        d1.position.set(0, 0.008, z);
+        d1.receiveShadow = true;
+        roadGroup.add(d1);
+
+        const d2 = new THREE.Mesh(dashGeo, dashMat);
+        d2.rotation.x = -Math.PI / 2;
+        d2.position.set(TRACK.eastX, 0.008, z);
+        d2.receiveShadow = true;
+        roadGroup.add(d2);
+      }
+
+      // 2. Dwa łuki 180° (RingGeometry leżące płasko)
+      const innerR = TRACK.curveRadius - TRACK.halfWidth;
+      const outerR = TRACK.curveRadius + TRACK.halfWidth;
+      const arcGeo = new THREE.RingGeometry(innerR, outerR, 48, 1, 0, Math.PI);
+
+      const northArc = new THREE.Mesh(arcGeo, asphaltMat);
+      northArc.rotation.x = -Math.PI / 2;
+      northArc.position.set(TRACK.curveRadius, 0.0, TRACK.zMin);
+      northArc.receiveShadow = true;
+      roadGroup.add(northArc);
+
+      const southArc = new THREE.Mesh(arcGeo, asphaltMat);
+      southArc.rotation.x = -Math.PI / 2;
+      southArc.rotation.z = Math.PI;
+      southArc.position.set(TRACK.curveRadius, 0.0, TRACK.zMax);
+      southArc.receiveShadow = true;
+      roadGroup.add(southArc);
+
+      // Krawężniki (czerwono-białe klocki na łukach)
+      const curbCount = 32;
+      const curbBoxGeo = new THREE.BoxGeometry(0.45, 0.08, 2.2);
+      for (let i = 0; i < curbCount; i++) {
+        const ang = (i + 0.5) * (Math.PI / curbCount);
+        const mat = i % 2 === 0 ? curbRedMat : curbWhiteMat;
+        // Łuk północny (outer & inner)
+        [outerR + 0.22, innerR - 0.22].forEach(r => {
+          const cN = new THREE.Mesh(curbBoxGeo, mat);
+          cN.position.set(TRACK.curveRadius - Math.cos(ang) * r, 0.04, TRACK.zMin - Math.sin(ang) * r);
+          cN.rotation.y = -ang;
+          cN.receiveShadow = true;
+          roadGroup.add(cN);
+
+          const cS = new THREE.Mesh(curbBoxGeo, mat);
+          cS.position.set(TRACK.curveRadius + Math.cos(ang) * r, 0.04, TRACK.zMax + Math.sin(ang) * r);
+          cS.rotation.y = -ang;
+          cS.receiveShadow = true;
+          roadGroup.add(cS);
+        });
+      }
+
+      // 3. Linia Start / Meta (x = 0, z = TRACK.startZ)
+      const startCanvas = document.createElement('canvas');
+      startCanvas.width = 256;
+      startCanvas.height = 64;
+      const sctx = startCanvas.getContext('2d');
+      for (let r = 0; r < 2; r++) {
+        for (let col = 0; col < 16; col++) {
+          sctx.fillStyle = (r + col) % 2 === 0 ? '#ffffff' : '#111827';
+          sctx.fillRect(col * 16, r * 32, 16, 32);
+        }
+      }
+      const startTex = new THREE.CanvasTexture(startCanvas);
+      const startLine = new THREE.Mesh(
+        new THREE.PlaneGeometry(TRACK.halfWidth * 2, 1.8),
+        new THREE.MeshStandardMaterial({ map: startTex, roughness: 0.7 })
+      );
+      startLine.rotation.x = -Math.PI / 2;
+      startLine.position.set(0, 0.012, TRACK.startZ);
+      roadGroup.add(startLine);
+
+      // Bramka Start / Meta
+      addGateSign(roadGroup, 0, TRACK.startZ, 'START / META', '#0284c7');
+
+      // Znaczniki odległości rozpędzania na prostej startowej
+      [-10, -50, -90].forEach((zPos, idx) => {
+        const board = createSignBoard(`${(idx + 1) * 40} m`, '#1e293b', '#38bdf8');
+        board.position.set(-5.6, 1.5, zPos);
+        board.rotation.y = Math.PI / 4;
+        roadGroup.add(board);
+      });
+
+      // Tablica przed łagodnym łukiem
+      const curveSign = createSignBoard('ŁAGODNY ŁUK >>', '#1e293b', '#fde047');
+      curveSign.position.set(-5.8, 1.6, -96);
+      curveSign.rotation.y = Math.PI / 6;
+      roadGroup.add(curveSign);
+
+      // 4. SLALOM Z PACHOŁKÓW (prosta wschodnia, z = -82 do -19, co 9 m)
+      addGateSign(roadGroup, TRACK.eastX, -92, 'STREFA SLALOMU', '#ea580c', Math.PI);
+      const coneBaseGeo = new THREE.BoxGeometry(0.55, 0.05, 0.55);
+      const coneGeo = new THREE.ConeGeometry(0.24, 0.85, 16);
+      const coneBandGeo = new THREE.CylinderGeometry(0.125, 0.175, 0.2, 16, 1, true);
+      const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+      const darkBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+
+      for (let i = 0; i < 8; i++) {
+        const cz = -82 + i * 9;
+        // Lekkie naprzemienne przesunięcie ułatwia czytelny rytm slalomu
+        const cx = TRACK.eastX + (i % 2 === 0 ? 0.65 : -0.65);
+
+        const coneGroup = new THREE.Group();
+        const base = new THREE.Mesh(coneBaseGeo, darkBaseMat);
+        base.position.y = 0.025;
+        base.castShadow = true;
+        coneGroup.add(base);
+
+        const body = new THREE.Mesh(coneGeo, orangeMat);
+        body.position.y = 0.45;
+        body.castShadow = true;
+        coneGroup.add(body);
+
+        const band = new THREE.Mesh(coneBandGeo, whiteMat);
+        band.position.y = 0.48;
+        coneGroup.add(band);
+
+        coneGroup.position.set(cx, 0, cz);
+        scene.add(coneGroup);
+
+        slalomCones.push({
+          mesh: coneGroup,
+          origX: cx,
+          origZ: cz,
+          x: cx,
+          z: cz,
+          hit: false,
+          vx: 0,
+          vz: 0,
+          vy: 0,
+          rotSpeedX: 0,
+          rotSpeedZ: 0
+        });
+      }
+
+      // 5. PRZESZKODY / PROGI ZWALNIAJĄCE (z = +6, +20, +34 na prostej wschodniej)
+      addGateSign(roadGroup, TRACK.eastX, -2, 'PROGI / UGNIEJ KOLANA', '#ca8a04', Math.PI);
+      const bumpCanvas = document.createElement('canvas');
+      bumpCanvas.width = 256;
+      bumpCanvas.height = 64;
+      const bctx = bumpCanvas.getContext('2d');
+      bctx.fillStyle = '#eab308';
+      bctx.fillRect(0, 0, 256, 64);
+      bctx.fillStyle = '#111827';
+      for (let x = -64; x < 320; x += 48) {
+        bctx.beginPath();
+        bctx.moveTo(x, 0);
+        bctx.lineTo(x + 24, 0);
+        bctx.lineTo(x + 52, 64);
+        bctx.lineTo(x + 28, 64);
+        bctx.closePath();
+        bctx.fill();
+      }
+      const bumpTex = new THREE.CanvasTexture(bumpCanvas);
+      bumpTex.wrapS = THREE.RepeatWrapping;
+      bumpTex.repeat.set(4, 1);
+      const bumpMat = new THREE.MeshStandardMaterial({ map: bumpTex, roughness: 0.65 });
+      const bumpGeo = new THREE.BoxGeometry(TRACK.halfWidth * 1.9, 0.10, 0.95);
+
+      [6, 20, 34].forEach(bz => {
+        const bump = new THREE.Mesh(bumpGeo, bumpMat);
+        bump.position.set(TRACK.eastX, 0.035, bz);
+        bump.castShadow = true;
+        bump.receiveShadow = true;
+        roadGroup.add(bump);
+        speedBumps.push({ x: TRACK.eastX, z: bz, halfLen: 0.55, height: 0.095, triggered: false });
+      });
+
+      // 6. STREFA HAMOWANIA AWARYJNEGO I LINIA STOP (z = +50 do +92)
+      addGateSign(roadGroup, TRACK.eastX, 50, 'HAMOWANIE AWARYJNE!', '#dc2626', Math.PI);
+
+      // Czerwona nawierzchnia ostrzegawcza przed linią STOP
+      const brakeZoneMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(TRACK.halfWidth * 1.9, 42),
+        new THREE.MeshStandardMaterial({ color: 0x7f1d1d, transparent: true, opacity: 0.35, roughness: 0.9 })
+      );
+      brakeZoneMesh.rotation.x = -Math.PI / 2;
+      brakeZoneMesh.position.set(TRACK.eastX, 0.006, 71);
+      roadGroup.add(brakeZoneMesh);
+
+      // Linia STOP (z = 92)
+      const stopLineMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(TRACK.halfWidth * 2, 1.4),
+        new THREE.MeshStandardMaterial({
+          map: createTextTexture('STOP', '#dc2626', '#ffffff', 512, 128, 86),
+          roughness: 0.7
+        })
+      );
+      stopLineMesh.rotation.x = -Math.PI / 2;
+      stopLineMesh.rotation.z = Math.PI;
+      stopLineMesh.position.set(TRACK.eastX, 0.015, 92);
+      roadGroup.add(stopLineMesh);
+
+      // 7. Otoczenie: Drzewa i słupki dystansowe
+      const trunkGeo = new THREE.CylinderGeometry(0.25, 0.35, 2.4, 8);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
+      const crownGeo = new THREE.ConeGeometry(1.9, 4.8, 9);
+      const crownMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.85 });
+
+      const treePositions = [];
+      for (let z = -120; z <= 120; z += 22) {
+        treePositions.push([-14, z], [TRACK.eastX + 14, z]);
+        if (Math.abs(z) < 55) treePositions.push([TRACK.curveRadius, z]);
+      }
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 9) * Math.PI;
+        treePositions.push([
+          TRACK.curveRadius - Math.cos(a) * 52,
+          TRACK.zMin - Math.sin(a) * 52
+        ]);
+        treePositions.push([
+          TRACK.curveRadius + Math.cos(a) * 52,
+          TRACK.zMax + Math.sin(a) * 52
+        ]);
+      }
+
+      treePositions.forEach(([tx, tz], i) => {
+        const tree = new THREE.Group();
+        const scale = 0.85 + (i % 4) * 0.18;
+        const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+        trunk.position.y = 1.2;
+        trunk.castShadow = true;
+        tree.add(trunk);
+
+        const crown = new THREE.Mesh(crownGeo, crownMat);
+        crown.position.y = 4.1;
+        crown.castShadow = true;
+        tree.add(crown);
+
+        tree.position.set(tx, 0, tz);
+        tree.scale.setScalar(scale);
+        roadGroup.add(tree);
+      });
+
+      scene.add(roadGroup);
+    }
+
+    function addGateSign(parent, x, z, label, color, rotY = 0) {
+      const gate = new THREE.Group();
+      const postGeo = new THREE.CylinderGeometry(0.12, 0.14, 4.2, 10);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.4 });
+
+      const leftP = new THREE.Mesh(postGeo, postMat);
+      leftP.position.set(-TRACK.halfWidth - 0.5, 2.1, 0);
+      leftP.castShadow = true;
+      gate.add(leftP);
+
+      const rightP = new THREE.Mesh(postGeo, postMat);
+      rightP.position.set(TRACK.halfWidth + 0.5, 2.1, 0);
+      rightP.castShadow = true;
+      gate.add(rightP);
+
+      const banner = new THREE.Mesh(
+        new THREE.BoxGeometry(TRACK.halfWidth * 2 + 1.2, 1.15, 0.25),
+        new THREE.MeshStandardMaterial({
+          map: createTextTexture(label, color, '#ffffff', 768, 160, 52),
+          roughness: 0.5
+        })
+      );
+      banner.position.set(0, 3.9, 0);
+      banner.castShadow = true;
+      gate.add(banner);
+
+      gate.position.set(x, 0, z);
+      gate.rotation.y = rotY;
+      parent.add(gate);
+    }
+
+    function createSignBoard(text, bg, fg) {
+      const g = new THREE.Group();
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 1.6, 8),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
+      );
+      post.position.y = -0.7;
+      g.add(post);
+
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 0.65, 0.08),
+        new THREE.MeshStandardMaterial({ map: createTextTexture(text, bg, fg, 384, 140, 54) })
+      );
+      board.castShadow = true;
+      g.add(board);
+      return g;
+    }
+
+    buildTestTrack();
+
+    // Budowa modelu EUC (monocykla) oraz kierowcy
+    const eucRoot = new THREE.Group();
+    const wheelTiltGroup = new THREE.Group();
+    const riderLegsGroup = new THREE.Group();
+    const riderTorsoGroup = new THREE.Group();
+    let eucLedMat;
+
+    function buildEucAndRider() {
+      // Koło i obudowa EUC
+      const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.3 });
+      const shellMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.3 });
+      eucLedMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 1.4
+      });
+
+      // Opona (promień ~0.26 m)
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.11, 24), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      tire.position.y = 0.26;
+      tire.castShadow = true;
+      wheelTiltGroup.add(tire);
+
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 16), rimMat);
+      rim.rotation.z = Math.PI / 2;
+      rim.position.y = 0.26;
+      wheelTiltGroup.add(rim);
+
+      // Korpus obudowy
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.44, 0.42), shellMat);
+      shell.position.y = 0.38;
+      shell.castShadow = true;
+      wheelTiltGroup.add(shell);
+
+      // Tylne światło LED (zmienia kolor na czerwony przy hamowaniu / wysokim PWM)
+      const rearLed = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.04), eucLedMat);
+      rearLed.position.set(0, 0.42, 0.21);
+      wheelTiltGroup.add(rearLed);
+
+      // Pedały boczne
+      const pedalGeo = new THREE.BoxGeometry(0.14, 0.025, 0.24);
+      const leftPedal = new THREE.Mesh(pedalGeo, rimMat);
+      leftPedal.position.set(-0.15, 0.15, 0);
+      leftPedal.castShadow = true;
+      wheelTiltGroup.add(leftPedal);
+
+      const rightPedal = new THREE.Mesh(pedalGeo, rimMat);
+      rightPedal.position.set(0.15, 0.15, 0);
+      rightPedal.castShadow = true;
+      wheelTiltGroup.add(rightPedal);
+
+      // Kierowca: Nogi (od pedałów w górę do bioder)
+      const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+      const jacketMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.6 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+      const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.2 });
+
+      const legGeo = new THREE.CylinderGeometry(0.065, 0.055, 0.75, 10);
+      const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+      leftLeg.position.set(-0.15, 0.38, 0);
+      leftLeg.castShadow = true;
+      riderLegsGroup.add(leftLeg);
+
+      const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+      rightLeg.position.set(0.15, 0.38, 0);
+      rightLeg.castShadow = true;
+      riderLegsGroup.add(rightLeg);
+
+      riderLegsGroup.position.y = 0.16;
+      wheelTiltGroup.add(riderLegsGroup);
+
+      // Kierowca: Tułów, ręce, kask
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.56, 0.22), jacketMat);
+      torso.position.y = 0.28;
+      torso.castShadow = true;
+      riderTorsoGroup.add(torso);
+
+      const armGeo = new THREE.CylinderGeometry(0.045, 0.04, 0.52, 8);
+      const leftArm = new THREE.Mesh(armGeo, jacketMat);
+      leftArm.position.set(-0.26, 0.28, -0.05);
+      leftArm.rotation.z = 0.25;
+      leftArm.rotation.x = 0.35;
+      leftArm.castShadow = true;
+      riderTorsoGroup.add(leftArm);
+
+      const rightArm = new THREE.Mesh(armGeo, jacketMat);
+      rightArm.position.set(0.26, 0.28, -0.05);
+      rightArm.rotation.z = -0.25;
+      rightArm.rotation.x = 0.35;
+      rightArm.castShadow = true;
+      riderTorsoGroup.add(rightArm);
+
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.135, 16, 16), helmetMat);
+      helmet.position.set(0, 0.72, -0.02);
+      helmet.castShadow = true;
+      riderTorsoGroup.add(helmet);
+
+      const visor = new THREE.Mesh(
+        new THREE.BoxGeometry(0.19, 0.08, 0.12),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 })
+      );
+      visor.position.set(0, 0.72, -0.10);
+      riderTorsoGroup.add(visor);
+
+      riderTorsoGroup.position.y = 0.90;
+      wheelTiltGroup.add(riderTorsoGroup);
+
+      eucRoot.add(wheelTiltGroup);
+      scene.add(eucRoot);
+    }
+
+    buildEucAndRider();
+
+    // =========================================================================
+    // 4. STEROWANIE KAMERĄ (MEDIAPIPE POSE LANDMARKER) + KALIBRACJA + FILTRY
+    // =========================================================================
+    const videoEl = document.getElementById('webcam-video');
+    const poseCanvas = document.getElementById('pose-canvas');
+    const poseCtx = poseCanvas.getContext('2d');
+    const camStatusEl = document.getElementById('cam-status');
+    const camFallbackEl = document.getElementById('cam-fallback-msg');
+
+    let poseLandmarker = null;
+    let lastVideoTime = -1;
+    let lastDetectMs = 0;
+
+    async function initCameraAndPose() {
+      camFallbackEl.style.display = 'none';
+      camStatusEl.textContent = 'Łączenie z kamerą...';
+      camStatusEl.style.color = '#fde047';
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        activateKeyboardFallback('Przeglądarka nie obsługuje getUserMedia. Użyj klawiatury (WSAD / Strzałki).');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+          audio: false
+        });
+        videoEl.srcObject = stream;
+        await new Promise((resolve) => {
+          videoEl.onloadedmetadata = () => resolve();
+        });
+        await videoEl.play();
+
+        poseCanvas.width = videoEl.videoWidth || 640;
+        poseCanvas.height = videoEl.videoHeight || 480;
+        inputState.cameraActive = true;
+      } catch (err) {
+        console.warn('Brak dostępu do kamery:', err);
+        activateKeyboardFallback('Brak dostępu do kamery lub użytkownik odmówił zgody. Aktywne sterowanie klawiaturą (WSAD / Strzałki).');
+        return;
+      }
+
+      // Ładowanie MediaPipe PoseLandmarker z CDN
+      camStatusEl.textContent = 'Ładowanie modelu AI...';
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.20/wasm'
+        );
+
+        const modelUrl = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+        try {
+          poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+        } catch (gpuErr) {
+          // Fallback na CPU jeśli GPU delegate nie jest wspierany
+          poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+            runningMode: 'VIDEO',
+            numPoses: 1
+          });
+        }
+
+        camStatusEl.textContent = 'Gotowe — stań przed kamerą';
+        camStatusEl.style.color = '#86efac';
+      } catch (mpErr) {
+        console.error('Błąd ładowania MediaPipe Pose:', mpErr);
+        activateKeyboardFallback('Nie udało się załadować modelu MediaPipe Pose. Działa sterowanie klawiaturą (WSAD / Strzałki).');
+      }
+    }
+
+    function activateKeyboardFallback(message) {
+      inputState.cameraActive = false;
+      inputState.poseDetected = false;
+      camStatusEl.textContent = 'Tryb klawiatury';
+      camStatusEl.style.color = '#fca5a5';
+      camFallbackEl.innerHTML = `<strong style="color:#f87171;margin-bottom:4px;">Kamera nieaktywna</strong><span>${message}</span>`;
+      camFallbackEl.style.display = 'flex';
+    }
+
+    // Przetwarzanie klatki wideo i wyznaczanie pitch / roll / kneeBend
+    function processPoseFrame() {
+      if (!inputState.cameraActive || !poseLandmarker) return;
+      if (videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
+
+      const nowMs = performance.now();
+      if (videoEl.currentTime === lastVideoTime || nowMs <= lastDetectMs) return;
+      lastVideoTime = videoEl.currentTime;
+      lastDetectMs = nowMs;
+
+      let result;
+      try {
+        result = poseLandmarker.detectForVideo(videoEl, nowMs);
+      } catch (e) {
+        return;
+      }
+
+      poseCtx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+
+      if (!result || !result.landmarks || result.landmarks.length === 0) {
+        inputState.poseDetected = false;
+        camStatusEl.textContent = 'Szukam sylwetki...';
+        camStatusEl.style.color = '#fde047';
+        return;
+      }
+
+      const lm = result.landmarks[0];
+      const wlm = result.worldLandmarks && result.worldLandmarks[0] ? result.worldLandmarks[0] : null;
+
+      // Indeksy MediaPipe Pose: barki (11, 12), biodra (23, 24), kolana (25, 26), kostki (27, 28)
+      const shL = lm[11], shR = lm[12];
+      const hipL = lm[23], hipR = lm[24];
+      const kneeL = lm[25], kneeR = lm[26];
+      const ankleL = lm[27], ankleR = lm[28];
+
+      const shouldersVisible = shL && shR && (shL.visibility ?? 1) > 0.35 && (shR.visibility ?? 1) > 0.35;
+      const hipsVisible = hipL && hipR && (hipL.visibility ?? 1) > 0.35 && (hipR.visibility ?? 1) > 0.35;
+
+      // Rysowanie szkieletu na podglądzie kamery
+      drawPoseOverlay(lm, shouldersVisible, hipsVisible);
+
+      if (!shouldersVisible) {
+        inputState.poseDetected = false;
+        camStatusEl.textContent = 'Pokaż ramiona w kadrze';
+        camStatusEl.style.color = '#fde047';
+        return;
+      }
+
+      inputState.poseDetected = true;
+      camStatusEl.textContent = hipsVisible ? 'Śledzenie 3D OK' : 'Śledzenie (brak bioder)';
+      camStatusEl.style.color = hipsVisible ? '#4ade80' : '#bae6fd';
+
+      // --- 1. Obliczanie PITCH (pochylenie przód/tył) ---
+      const shoulderWidth2D = Math.hypot(shL.x - shR.x, shL.y - shR.y);
+      let pitchSignal = 0;
+
+      if (wlm && hipsVisible) {
+        // Metoda główna (idealna dla kamery 30–45° i wprost): wektor 3D barki–biodra
+        const wShX = (wlm[11].x + wlm[12].x) * 0.5;
+        const wShY = (wlm[11].y + wlm[12].y) * 0.5;
+        const wShZ = (wlm[11].z + wlm[12].z) * 0.5;
+        const wHipX = (wlm[23].x + wlm[24].x) * 0.5;
+        const wHipY = (wlm[23].y + wlm[24].y) * 0.5;
+        const wHipZ = (wlm[23].z + wlm[24].z) * 0.5;
+
+        const dy = Math.max(0.15, wHipY - wShY);
+        const dzForward = wHipZ - wShZ; // Dodatnie gdy barki są bliżej kamery niż biodra
+        const pitch3DAngle = Math.atan2(dzForward, dy); // radiany
+
+        // Fallback/wsparcie proporcji 2D przy kamerze dokładnie na wprost (zmiana pozornej szerokości barków)
+        const scaleCue = (shoulderWidth2D / Math.max(0.06, inputState.neutralShoulderWidth2D)) - 1.0;
+
+        // Fuzja: 3D kąt tułowia + subtelny sygnał skali 2D
+        pitchSignal = pitch3DAngle * 2.4 + scaleCue * 0.9;
+      } else {
+        // Gdy biodra nie są widoczne (np. kamera na biurku): różnica proporcji barków względem kalibracji
+        const scaleCue = (shoulderWidth2D / Math.max(0.06, inputState.neutralShoulderWidth2D)) - 1.0;
+        pitchSignal = scaleCue * 2.8;
+      }
+
+      // --- 2. Obliczanie ROLL (przechył lewo/prawo) ---
+      const shMidX = (shL.x + shR.x) * 0.5;
+      const shTilt = Math.atan2(shL.y - shR.y, Math.max(0.05, Math.abs(shL.x - shR.x)));
+      let comShift = 0;
+      if (hipsVisible) {
+        const hipMidX = (hipL.x + hipR.x) * 0.5;
+        comShift = (shMidX - hipMidX) / Math.max(0.06, shoulderWidth2D);
+      }
+      // Połączenie pochylenia linii barków i przesunięcia środka ciężkości
+      const rollSignal = shTilt * 1.65 + comShift * 0.95;
+
+      // --- 3. Opcjonalne ugięcie kolan (kneeBend) ---
+      let kneeRaw = 0;
+      const legsVisible = hipsVisible &&
+        kneeL && kneeR && (kneeL.visibility ?? 0) > 0.35 && (kneeR.visibility ?? 0) > 0.35 &&
+        ankleL && ankleR && (ankleL.visibility ?? 0) > 0.35 && (ankleR.visibility ?? 0) > 0.35;
+
+      if (legsVisible) {
+        const hipMidY = (hipL.y + hipR.y) * 0.5;
+        const kneeMidY = (kneeL.y + kneeR.y) * 0.5;
+        const ankleMidY = (ankleL.y + ankleR.y) * 0.5;
+        const upperLen = Math.hypot((hipL.x + hipR.x) * 0.5 - (kneeL.x + kneeR.x) * 0.5, hipMidY - kneeMidY);
+        const lowerLen = Math.hypot((kneeL.x + kneeR.x) * 0.5 - (ankleL.x + ankleR.x) * 0.5, kneeMidY - ankleMidY);
+        const totalDirect = Math.abs(ankleMidY - hipMidY);
+        const ratio = totalDirect / Math.max(0.05, upperLen + lowerLen);
+        // Gdy ratio maleje względem kalibracji, kolana są ugięte
+        kneeRaw = THREE.MathUtils.clamp((inputState.neutralKneeRatio - ratio) * 4.5, 0, 1);
+
+        if (inputState.isCalibrating) {
+          inputState.calibSamples[inputState.calibSamples.length - 1].kneeRatio = ratio;
+        }
+      }
+
+      // Obsługa próbkowania podczas 2-sekundowej kalibracji zera
+      if (inputState.isCalibrating) {
+        inputState.calibSamples.push({
+          pitch: pitchSignal,
+          roll: rollSignal,
+          shW: shoulderWidth2D,
+          kneeRatio: 0.96
+        });
+      }
+
+      // Odjęcie skalibrowanego zera
+      inputState.rawPitch = THREE.MathUtils.clamp(pitchSignal - inputState.neutralPitch3D, -1.5, 1.5);
+      let adjRoll = rollSignal - inputState.neutralRoll;
+      if (config.invertRoll) adjRoll = -adjRoll;
+      inputState.rawRoll = THREE.MathUtils.clamp(adjRoll, -1.5, 1.5);
+      inputState.rawKnee = kneeRaw;
+    }
+
+    // Rysowanie punktów barków, bioder i kolan na małym podglądzie
+    function drawPoseOverlay(lm, shOk, hipOk) {
+      const w = poseCanvas.width;
+      const h = poseCanvas.height;
+
+      const drawSeg = (i1, i2, color, width = 4) => {
+        const a = lm[i1], b = lm[i2];
+        if (!a || !b || (a.visibility ?? 1) < 0.3 || (b.visibility ?? 1) < 0.3) return;
+        poseCtx.strokeStyle = color;
+        poseCtx.lineWidth = width;
+        poseCtx.beginPath();
+        poseCtx.moveTo(a.x * w, a.y * h);
+        poseCtx.lineTo(b.x * w, b.y * h);
+        poseCtx.stroke();
+      };
+
+      const drawPt = (idx, color, radius = 6) => {
+        const p = lm[idx];
+        if (!p || (p.visibility ?? 1) < 0.3) return;
+        poseCtx.fillStyle = color;
+        poseCtx.beginPath();
+        poseCtx.arc(p.x * w, p.y * h, radius, 0, Math.PI * 2);
+        poseCtx.fill();
+        poseCtx.strokeStyle = '#ffffff';
+        poseCtx.lineWidth = 1.5;
+        poseCtx.stroke();
+      };
+
+      // Linie tułowia i nóg
+      drawSeg(11, 12, '#38bdf8', 4); // Barki
+      drawSeg(23, 24, '#22c55e', 4); // Biodra
+      drawSeg(11, 23, '#94a3b8', 3); // Bok lewy
+      drawSeg(12, 24, '#94a3b8', 3); // Bok prawy
+      drawSeg(23, 25, '#eab308', 3); // Udo L
+      drawSeg(24, 26, '#eab308', 3); // Udo P
+      drawSeg(25, 27, '#eab308', 3); // Łydka L
+      drawSeg(26, 28, '#eab308', 3); // Łydka P
+
+      // Linia łącząca środek barków ze środkiem bioder (oś pochylenia)
+      if (shOk && hipOk) {
+        const sx = ((lm[11].x + lm[12].x) * 0.5) * w;
+        const sy = ((lm[11].y + lm[12].y) * 0.5) * h;
+        const hx = ((lm[23].x + lm[24].x) * 0.5) * w;
+        const hy = ((lm[23].y + lm[24].y) * 0.5) * h;
+        poseCtx.strokeStyle = '#f43f5e';
+        poseCtx.lineWidth = 3;
+        poseCtx.beginPath();
+        poseCtx.moveTo(hx, hy);
+        poseCtx.lineTo(sx, sy);
+        poseCtx.stroke();
+      }
+
+      // Punkty węzłowe
+      [11, 12].forEach(i => drawPt(i, '#38bdf8', 6));
+      [23, 24].forEach(i => drawPt(i, '#22c55e', 6));
+      [25, 26, 27, 28].forEach(i => drawPt(i, '#eab308', 4));
+    }
+
+    // Kalibracja zera (2 sekundy uśredniania)
+    const calibProgressEl = document.getElementById('calib-progress');
+    const calibTextEl = document.getElementById('calib-text');
+    const calibBarFillEl = document.getElementById('calib-bar-fill');
+
+    function startCalibration() {
+      sound.unlock();
+      if (!inputState.cameraActive) {
+        showEventBanner('Kalibracja dotyczy kamery — obecnie aktywna jest klawiatura.', '#f59e0b', 2.4);
+        return;
+      }
+      inputState.isCalibrating = true;
+      inputState.calibStartTime = performance.now();
+      inputState.calibSamples = [];
+      calibProgressEl.classList.add('active');
+    }
+
+    function updateCalibration() {
+      if (!inputState.isCalibrating) return;
+      const elapsed = (performance.now() - inputState.calibStartTime) / 1000;
+      const pct = Math.min(100, (elapsed / 2.0) * 100);
+      calibBarFillEl.style.width = `${pct}%`;
+      calibTextEl.textContent = `Kalibracja zera: stój prosto... ${Math.max(0, 2.0 - elapsed).toFixed(1)}s`;
+
+      if (elapsed >= 2.0) {
+        inputState.isCalibrating = false;
+        calibProgressEl.classList.remove('active');
+
+        if (inputState.calibSamples.length > 5) {
+          const n = inputState.calibSamples.length;
+          let sumP = 0, sumR = 0, sumW = 0, sumK = 0;
+          for (const s of inputState.calibSamples) {
+            sumP += s.pitch;
+            sumR += s.roll;
+            sumW += s.shW;
+            sumK += s.kneeRatio;
+          }
+          // Dodajemy obecne offsety, bo pitchSignal był surowy (bez neutralPitch3D)
+          inputState.neutralPitch3D = sumP / n;
+          inputState.neutralRoll = sumR / n;
+          inputState.neutralShoulderWidth2D = sumW / n;
+          inputState.neutralKneeRatio = sumK / n;
+
+          // Zerujemy filtry, żeby po kalibracji koło od razu stało spokojnie
+          inputState.emaPitch = 0;
+          inputState.emaRoll = 0;
+          sound.playBeep(1100, 0.12, 0.1);
+          showEventBanner('✓ Kalibracja zakończona! Pozycja neutralna ustawiona.', '#22c55e', 2.5);
+        } else {
+          showEventBanner('Kalibracja nieudana — nie wykryto sylwetki przed kamerą.', '#ef4444', 2.8);
+        }
+      }
+    }
+
+    // Zastosowanie deadzone z płynnym przejściem (bez skoku na krawędzi strefy martwej)
+    function applyDeadzone(val, dz) {
+      const abs = Math.abs(val);
+      if (abs <= dz) return 0;
+      const scaled = (abs - dz) / Math.max(0.01, 1 - dz);
+      return Math.sign(val) * Math.min(1, scaled);
+    }
+
+    // Łączenie kamery + klawiatury + filtru EMA + deadzone
+    function updateControlInputs(dt) {
+      // Sprawdź czy użytkownik naciska klawisze (awaryjne sterowanie klawiaturą)
+      let kbPitch = 0;
+      let kbRoll = 0;
+      let kbKnee = 0;
+      if (inputState.keys['KeyW'] || inputState.keys['ArrowUp']) kbPitch += 1;
+      if (inputState.keys['KeyS'] || inputState.keys['ArrowDown']) kbPitch -= 1;
+      if (inputState.keys['KeyA'] || inputState.keys['ArrowLeft']) kbRoll += 1;
+      if (inputState.keys['KeyD'] || inputState.keys['ArrowRight']) kbRoll -= 1;
+      if (inputState.keys['KeyC'] || inputState.keys['ShiftLeft'] || inputState.keys['ShiftRight']) kbKnee = 0.85;
+
+      const kbActive = kbPitch !== 0 || kbRoll !== 0 || kbKnee > 0;
+
+      let targetRawPitch = inputState.poseDetected ? inputState.rawPitch * config.pitchSens : 0;
+      let targetRawRoll = inputState.poseDetected ? inputState.rawRoll * config.rollSens : 0;
+      let targetRawKnee = inputState.poseDetected ? inputState.rawKnee : 0;
+
+      // Klawiatura ma priorytet, gdy przycisk jest wciśnięty
+      if (kbActive) {
+        if (kbPitch !== 0) targetRawPitch = kbPitch * 0.9;
+        if (kbRoll !== 0) targetRawRoll = kbRoll * 0.85;
+        if (kbKnee > 0) targetRawKnee = kbKnee;
+      }
+
+      // Filtr wygładzający EMA (skorygowany dla różnych FPS względem 60 Hz)
+      const alpha = 1 - Math.pow(1 - config.emaAlpha, Math.min(dt * 60, 3));
+      inputState.emaPitch += alpha * (targetRawPitch - inputState.emaPitch);
+      inputState.emaRoll += alpha * (targetRawRoll - inputState.emaRoll);
+      inputState.emaKnee += alpha * (targetRawKnee - inputState.emaKnee);
+
+      inputState.prevPitch = inputState.pitch;
+
+      // Zastosowanie deadzone (pomijamy przy pełnym wciśnięciu klawisza dla ostrości reakcji, ale zachowujemy płynność)
+      inputState.pitch = kbPitch !== 0
+        ? THREE.MathUtils.clamp(inputState.emaPitch, -1, 1)
+        : applyDeadzone(inputState.emaPitch, config.deadzone);
+
+      inputState.roll = kbRoll !== 0
+        ? THREE.MathUtils.clamp(inputState.emaRoll, -1, 1)
+        : applyDeadzone(inputState.emaRoll, config.deadzone);
+
+      inputState.kneeBend = THREE.MathUtils.clamp(inputState.emaKnee, 0, 1);
+    }
+
+    // =========================================================================
+    // 5. FIZYKA EUC, MODEL PWM, TILT-BACK ORAZ CUT-OUT
+    // =========================================================================
+    function updatePhysics(dt, nowSec) {
+      if (euc.cutOut) {
+        // Animacja przewrócenia się koła po cut-out
+        euc.speed *= Math.pow(0.25, dt);
+        euc.cutOutFallAngle = Math.min(Math.PI / 2, euc.cutOutFallAngle + dt * 3.8);
+        euc.x += -Math.sin(euc.heading) * euc.speed * dt;
+        euc.z += -Math.cos(euc.heading) * euc.speed * dt;
+        syncEucMesh();
+        return;
+      }
+
+      const maxSpeedMs = config.maxSpeedKmh / 3.6;
+      const speedRatio = Math.abs(euc.speed) / maxSpeedMs;
+
+      // --- 1. Tilt-back przy PWM > 90% ---
+      let effectivePitch = inputState.pitch;
+      if (euc.pwm > 90 && euc.speed > 1.0 && effectivePitch > 0) {
+        euc.tiltBackActive = true;
+        // Ograniczenie dalszego przyspieszania i łagodne cofnięcie pedałów
+        const excess = (euc.pwm - 90) / 10; // 0..1
+        effectivePitch = Math.min(effectivePitch, 0.08) - excess * 0.35;
+      } else {
+        euc.tiltBackActive = euc.pwm > 90 && euc.speed > 1.0;
+      }
+
+      // --- 2. Przyspieszenie i hamowanie z bezwładnością ---
+      const maxAccel = 7.4;   // m/s^2 przy pełnym pochyleniu
+      const brakePower = 9.2 + inputState.kneeBend * 4.2; // Ugięcie kolan wzmacnia hamowanie awaryjne!
+      let targetAccel = 0;
+
+      if (effectivePitch >= 0) {
+        // Napęd do przodu słabnie w pobliżu prędkości maksymalnej (charakterystyka silnika BLDC)
+        const torqueLimit = Math.max(0.12, 1.0 - Math.pow(speedRatio, 1.6) * 0.72);
+        targetAccel = effectivePitch * maxAccel * torqueLimit;
+      } else {
+        // Hamowanie (gdy jedziemy do przodu) lub powolne cofanie
+        if (euc.speed > 0.2) {
+          targetAccel = effectivePitch * brakePower;
+        } else {
+          targetAccel = effectivePitch * 3.0; // Wolne cofanie
+        }
+      }
+
+      // Opory ruchu (toczenie + opór powietrza ~v^2 + opór trawy poza torem)
+      const aeroDrag = 0.0085 * euc.speed * Math.abs(euc.speed);
+      const rollingDrag = (euc.offTrack ? 1.85 : 0.16) * Math.sign(euc.speed) * Math.min(1, Math.abs(euc.speed) * 2);
+      const netTargetAccel = targetAccel - aeroDrag - rollingDrag;
+
+      // Bezwładność reakcji momentu obrotowego
+      euc.accel += (netTargetAccel - euc.accel) * Math.min(1, dt * 8.5);
+      euc.speed += euc.accel * dt;
+      // Limit wsteczny (-12 km/h) oraz górny miękki limit fizyczny
+      euc.speed = THREE.MathUtils.clamp(euc.speed, -3.5, maxSpeedMs * 1.15);
+      if (Math.abs(euc.speed) < 0.04 && Math.abs(effectivePitch) < 0.02) {
+        euc.speed = 0;
+      }
+
+      // --- 3. Skręt (Roll z limitem szybkości zmiany kąta) ---
+      const maxLeanAngle = 0.44; // ~25 stopni przechyłu
+      const targetLean = inputState.roll * maxLeanAngle;
+      const leanRateLimit = 2.4; // rad/s
+      const leanDelta = THREE.MathUtils.clamp(targetLean - euc.rollAngle, -leanRateLimit * dt, leanRateLimit * dt);
+      euc.rollAngle += leanDelta;
+
+      // Prędkość kątowa skrętu: płynne łuki przy dużej prędkości, zwinność przy małej
+      const speedFactor = THREE.MathUtils.clamp(Math.abs(euc.speed) / 4.5, 0.35, 1.0);
+      const highSpeedDamp = 1.0 / (1.0 + Math.pow(Math.abs(euc.speed) / 14.0, 1.3));
+      const targetTurnRate = euc.rollAngle * 2.55 * speedFactor * highSpeedDamp * (euc.speed < -0.2 ? -1 : 1);
+      euc.turnRate += (targetTurnRate - euc.turnRate) * Math.min(1, dt * 7.5);
+      euc.heading += euc.turnRate * dt;
+
+      // Aktualizacja pozycji na płaszczyźnie XZ
+      euc.x += -Math.sin(euc.heading) * euc.speed * dt;
+      euc.z += -Math.cos(euc.heading) * euc.speed * dt;
+
+      // --- 4. Przeszkody / Progi zwalniające i zawieszenie ---
+      let bumpTorqueSpike = 0;
+      let groundBumpY = 0;
+      for (const b of speedBumps) {
+        const onRoadX = Math.abs(euc.x - b.x) < TRACK.halfWidth + 0.3;
+        const distZ = Math.abs(euc.z - b.z);
+        if (onRoadX && distZ < b.halfLen) {
+          const phase = (1 - distZ / b.halfLen) * Math.PI * 0.5;
+          groundBumpY = Math.sin(phase) * b.height;
+          if (!b.triggered && Math.abs(euc.speed) > 1.5) {
+            b.triggered = true;
+            // Amortyzacja: ugięcie kolan redukuje wstrząs i skok PWM o 65%!
+            const absorb = 1.0 - inputState.kneeBend * 0.65;
+            euc.suspVel += Math.min(2.2, Math.abs(euc.speed) * 0.14) * absorb;
+            bumpTorqueSpike = (6 + Math.abs(euc.speed) * 1.1) * absorb;
+          }
+        } else if (distZ > b.halfLen + 1.0) {
+          b.triggered = false;
+        }
+      }
+
+      // Prosty układ sprężyna-tłumik dla zawieszenia/kolan
+      const springForce = -euc.suspOffset * 85 - euc.suspVel * 11;
+      euc.suspVel += springForce * dt;
+      euc.suspOffset = THREE.MathUtils.clamp(euc.suspOffset + euc.suspVel * dt, -0.12, 0.18);
+      euc.y = groundBumpY + Math.max(0, euc.suspOffset * 0.45);
+
+      // --- 5. Model wirtualnego PWM (0–100%) ---
+      // Back-EMF rośnie liniowo z prędkością (~76% przy Vmax), a moment obrotowy (przyspieszenie, zryw, opór) dopełnia resztę
+      const backEmfPct = (Math.abs(euc.speed) / maxSpeedMs) * 76.0;
+      const pitchJerk = Math.abs(inputState.pitch - inputState.prevPitch) / Math.max(0.008, dt);
+      const torqueDemandPct =
+        Math.abs(euc.accel) * 3.1 +
+        Math.max(0, inputState.pitch) * 12.0 +
+        Math.min(18, pitchJerk * 2.2) +
+        (euc.offTrack ? 9.0 : 0) +
+        bumpTorqueSpike;
+
+      const rawPwm = THREE.MathUtils.clamp(backEmfPct + torqueDemandPct, 0, 104);
+      // Krótka bezwładność wskaźnika PWM
+      const pwmSmooth = bumpTorqueSpike > 0 ? 0.35 : 0.16;
+      euc.pwm += (Math.min(100, rawPwm) - euc.pwm) * Math.min(1, dt * 60 * pwmSmooth);
+
+      // Detekcja Cut-out: PWM >= 99.5% przez ponad 0.5 sekundy
+      if (rawPwm >= 99.5 && Math.abs(euc.speed) > 2.5) {
+        euc.cutOutTimer += dt;
+        if (euc.cutOutTimer >= 0.5) {
+          triggerCutOut();
+        }
+      } else {
+        euc.cutOutTimer = Math.max(0, euc.cutOutTimer - dt * 1.5);
+      }
+
+      // Wizualne pochylenie koła (tilt-back odchyla koło wyraźnie do tyłu)
+      const targetPitchVis = euc.tiltBackActive
+        ? 0.16
+        : -inputState.pitch * 0.14;
+      euc.pitchVisual += (targetPitchVis - euc.pitchVisual) * Math.min(1, dt * 10);
+
+      syncEucMesh();
+    }
+
+    function syncEucMesh() {
+      eucRoot.position.set(euc.x, euc.y, euc.z);
+      eucRoot.rotation.y = euc.heading;
+
+      if (euc.cutOut) {
+        wheelTiltGroup.rotation.z = euc.cutOutFallAngle;
+        wheelTiltGroup.rotation.x = 0.25;
+      } else {
+        wheelTiltGroup.rotation.z = euc.rollAngle;
+        wheelTiltGroup.rotation.x = euc.pitchVisual;
+      }
+
+      // Animacja nóg (ugięcie kolan) i pochylenia tułowia kierowcy
+      const squat = inputState.kneeBend * 0.22;
+      riderLegsGroup.scale.y = 1.0 - squat;
+      riderTorsoGroup.position.y = 0.90 - squat * 0.72;
+      riderTorsoGroup.rotation.x = -inputState.pitch * 0.26;
+      riderTorsoGroup.rotation.z = euc.rollAngle * 0.35;
+
+      // Kolor LED na monocyklu (czerwony przy hamowaniu lub PWM > 80%)
+      if (eucLedMat) {
+        if (euc.pwm > 80 || inputState.pitch < -0.15) {
+          eucLedMat.color.setHex(0xef4444);
+          eucLedMat.emissive.setHex(0xdc2626);
+        } else {
+          eucLedMat.color.setHex(0x38bdf8);
+          eucLedMat.emissive.setHex(0x0ea5e9);
+        }
+      }
+
+      // Ukrycie kierowcy w trybie FPV, żeby nie zasłaniał kamery
+      const showRider = config.cameraMode === '3PP' || euc.cutOut;
+      riderLegsGroup.visible = showRider;
+      riderTorsoGroup.visible = showRider;
+    }
+
+    function triggerCutOut() {
+      euc.cutOut = true;
+      euc.cutOutFallAngle = euc.rollAngle;
+      sound.playCutOut();
+      document.getElementById('cutout-speed').textContent = Math.round(Math.abs(euc.speed) * 3.6);
+      document.getElementById('cutout-overlay').classList.add('active');
+    }
+
+    function resetRide(keepBest = true) {
+      euc.x = 0;
+      euc.y = 0;
+      euc.z = TRACK.startZ + 3;
+      euc.heading = 0;
+      euc.speed = 0;
+      euc.accel = 0;
+      euc.rollAngle = 0;
+      euc.turnRate = 0;
+      euc.pitchVisual = 0;
+      euc.suspOffset = 0;
+      euc.suspVel = 0;
+      euc.pwm = 0;
+      euc.tiltBackActive = false;
+      euc.cutOut = false;
+      euc.cutOutTimer = 0;
+      euc.cutOutFallAngle = 0;
+
+      race.lapTime = 0;
+      race.penaltyTime = 0;
+      race.conesHit = 0;
+      race.checkpoints = { c1: false, c2: false, c3: false };
+      race.enteredBrakeZone = false;
+      race.brakingEvaluated = false;
+      race.minBrakeSpeedKmh = 999;
+
+      if (!keepBest) {
+        race.lap = 1;
+        race.bestTime = null;
+      }
+
+      resetCones();
+      document.getElementById('cutout-overlay').classList.remove('active');
+      syncEucMesh();
+    }
+
+    function resetCones() {
+      for (const c of slalomCones) {
+        c.hit = false;
+        c.x = c.origX;
+        c.z = c.origZ;
+        c.vx = c.vy = c.vz = 0;
+        c.rotSpeedX = c.rotSpeedZ = 0;
+        c.mesh.position.set(c.origX, 0, c.origZ);
+        c.mesh.rotation.set(0, 0, 0);
+      }
+    }
+
+    // =========================================================================
+    // 6. STREFY TORU, KOLIZJE Z PACHOŁKAMI ORAZ POMIAR CZASU OKRĄŻENIA
+    // =========================================================================
+    // Zwraca dystans od osi toru (lateral) oraz postęp wzdłuż pętli s ∈ [0, totalLength)
+    function getTrackMetrics(x, z) {
+      let distFromCenter = 0;
+      let rawS = 0; // od (0, +100) zgodnie z kierunkiem jazdy: zachód (-Z) -> północ -> wschód (+Z) -> południe
+
+      if (z < TRACK.zMin) {
+        // Łuk północny (środek 35, -100)
+        const dx = x - TRACK.curveRadius;
+        const dz = z - TRACK.zMin;
+        distFromCenter = Math.abs(Math.hypot(dx, dz) - TRACK.curveRadius);
+        const angle = Math.atan2(-dz, -dx); // 0 przy x=0, PI przy x=70
+        rawS = 200 + THREE.MathUtils.clamp(angle, 0, Math.PI) * TRACK.curveRadius;
+      } else if (z > TRACK.zMax) {
+        // Łuk południowy (środek 35, +100)
+        const dx = x - TRACK.curveRadius;
+        const dz = z - TRACK.zMax;
+        distFromCenter = Math.abs(Math.hypot(dx, dz) - TRACK.curveRadius);
+        const angle = Math.atan2(dz, dx); // 0 przy x=70, PI przy x=0
+        rawS = 200 + Math.PI * TRACK.curveRadius + 200 + THREE.MathUtils.clamp(angle, 0, Math.PI) * TRACK.curveRadius;
+      } else if (x < TRACK.curveRadius) {
+        // Prosta zachodnia (x = 0, jazda w stronę -Z)
+        distFromCenter = Math.abs(x);
+        rawS = TRACK.zMax - z; // 0 przy z=+100, 200 przy z=-100
+      } else {
+        // Prosta wschodnia (x = 70, jazda w stronę +Z)
+        distFromCenter = Math.abs(x - TRACK.eastX);
+        rawS = 200 + Math.PI * TRACK.curveRadius + (z - TRACK.zMin);
+      }
+
+      // Przesunięcie początku s=0 dokładnie na linię start/meta (x=0, z=TRACK.startZ -> rawS = 70)
+      const startRawS = TRACK.zMax - TRACK.startZ;
+      const s = (rawS - startRawS + TRACK.totalLength) % TRACK.totalLength;
+      return { distFromCenter, s };
+    }
+
+    function updateTrackLogic(dt) {
+      const { distFromCenter, s } = getTrackMetrics(euc.x, euc.z);
+      euc.offTrack = distFromCenter > TRACK.halfWidth + 0.4;
+
+      // Kolizje z pachołkami slalomowymi
+      for (const c of slalomCones) {
+        if (!c.hit) {
+          const dist = Math.hypot(euc.x - c.x, euc.z - c.z);
+          if (dist < 0.62) {
+            c.hit = true;
+            const impactSpeed = Math.max(2.5, Math.abs(euc.speed));
+            c.vx = -Math.sin(euc.heading) * impactSpeed * 0.8 + (c.x - euc.x) * 3.0;
+            c.vz = -Math.cos(euc.heading) * impactSpeed * 0.8 + (c.z - euc.z) * 3.0;
+            c.vy = 2.6;
+            c.rotSpeedX = (Math.random() - 0.5) * 9;
+            c.rotSpeedZ = (Math.random() - 0.5) * 9;
+
+            race.conesHit += 1;
+            race.penaltyTime += 2.0;
+            sound.playConeHit();
+            showEventBanner(`⚠ Pachołek potrącony! Kara +2.0 s`, '#f97316', 2.0);
+          }
+        } else {
+          // Prosta fizyka lotu i upadku potrąconego pachołka
+          if (c.mesh.position.y > 0 || c.vy > 0) {
+            c.vy -= 14.0 * dt;
+            c.mesh.position.x += c.vx * dt;
+            c.mesh.position.y = Math.max(0, c.mesh.position.y + c.vy * dt);
+            c.mesh.position.z += c.vz * dt;
+            c.mesh.rotation.x += c.rotSpeedX * dt;
+            c.mesh.rotation.z += c.rotSpeedZ * dt;
+            if (c.mesh.position.y <= 0.12) {
+              c.vx *= 0.88;
+              c.vz *= 0.88;
+            }
+          }
+        }
+      }
+
+      // Pomiar czasu okrążenia i checkpointy
+      if (!euc.cutOut && Math.abs(euc.speed) > 0.25) {
+        race.lapTime += dt;
+      }
+
+      if (s > 140 && s < 220) race.checkpoints.c1 = true;
+      if (s > 280 && s < 380) race.checkpoints.c2 = true;
+      if (s > 450 && s < 560) race.checkpoints.c3 = true;
+
+      // Przekroczenie linii Start/Meta po zaliczeniu wszystkich 3 stref toru
+      if (race.prevProgress > TRACK.totalLength * 0.85 && s < TRACK.totalLength * 0.15) {
+        if (race.checkpoints.c1 && race.checkpoints.c2 && race.checkpoints.c3) {
+          const totalLapTime = race.lapTime + race.penaltyTime;
+          if (race.bestTime === null || totalLapTime < race.bestTime) {
+            race.bestTime = totalLapTime;
+            showEventBanner(`🏁 Nowy rekord okrążenia: ${formatTime(totalLapTime)}!`, '#22c55e', 3.5);
+          } else {
+            showEventBanner(`🏁 Okrążenie ${race.lap} ukończone: ${formatTime(totalLapTime)}`, '#38bdf8', 3.0);
+          }
+          race.lap += 1;
+          race.lapTime = 0;
+          race.penaltyTime = 0;
+          race.conesHit = 0;
+          race.checkpoints = { c1: false, c2: false, c3: false };
+          race.enteredBrakeZone = false;
+          race.brakingEvaluated = false;
+          race.minBrakeSpeedKmh = 999;
+          resetCones();
+        }
+      }
+      race.prevProgress = s;
+
+      // Wykrywanie aktualnej strefy toru + ewaluacja hamowania awaryjnego
+      let zoneName = 'Prosta startowa';
+      let isBrakeZone = false;
+      const speedKmh = Math.abs(euc.speed) * 3.6;
+
+      if (euc.z < TRACK.zMin) {
+        zoneName = 'Strefa łagodnego łuku';
+      } else if (euc.z > TRACK.zMax) {
+        zoneName = 'Nawrót na prostą startową';
+      } else if (euc.x > TRACK.curveRadius) {
+        if (euc.z < -12) {
+          zoneName = 'Slalom z pachołków';
+        } else if (euc.z < 46) {
+          zoneName = 'Przeszkody / Progi (ugnij kolana)';
+        } else {
+          zoneName = 'Hamowanie awaryjne przed STOP!';
+          isBrakeZone = true;
+
+          if (euc.z >= 50 && euc.z <= 92) {
+            race.enteredBrakeZone = true;
+            race.minBrakeSpeedKmh = Math.min(race.minBrakeSpeedKmh, speedKmh);
+            if (!race.brakingEvaluated && speedKmh < 8.0 && euc.z > 65) {
+              race.brakingEvaluated = true;
+              showEventBanner('✓ Test hamowania awaryjnego zaliczony przed linią STOP!', '#22c55e', 2.6);
+            }
+          } else if (euc.z > 92.5 && race.enteredBrakeZone && !race.brakingEvaluated) {
+            race.brakingEvaluated = true;
+            if (race.minBrakeSpeedKmh > 12.0) {
+              showEventBanner('✕ Przekroczono linię STOP ze zbyt dużą prędkością!', '#ef4444', 2.6);
+            }
+          }
+        }
+      } else {
+        zoneName = euc.z <= TRACK.startZ ? 'Prosta startowa (Rozpędzanie)' : 'Dobieg do mety';
+      }
+
+      const zoneBadge = document.getElementById('zone-badge');
+      zoneBadge.textContent = zoneName;
+      zoneBadge.classList.toggle('brake', isBrakeZone);
+      race.lastZoneName = zoneName;
+    }
+
+    // Aktualizacja kamery 3D (3PP zza pleców lub FPV) oraz podążającego cienia słońca
+    const camPosCurrent = new THREE.Vector3(0, 2.8, TRACK.startZ + 9);
+    const camLookCurrent = new THREE.Vector3(0, 1.1, TRACK.startZ);
+
+    function updateCamera(dt) {
+      const fwdX = -Math.sin(euc.heading);
+      const fwdZ = -Math.cos(euc.heading);
+
+      if (config.cameraMode === 'FPV' && !euc.cutOut) {
+        // Widok pierwszoosobowy (wysokość oczu kierowcy + przechył na zakrętach)
+        const eyeHeight = 1.66 - inputState.kneeBend * 0.16 + euc.y;
+        camera.position.set(
+          euc.x + fwdX * 0.12,
+          eyeHeight,
+          euc.z + fwdZ * 0.12
+        );
+        const lookTarget = new THREE.Vector3(
+          euc.x + fwdX * 14,
+          eyeHeight - 0.55 - euc.pitchVisual * 2.2,
+          euc.z + fwdZ * 14
+        );
+        camera.lookAt(lookTarget);
+        camera.rotateZ(euc.rollAngle * 0.45);
+      } else {
+        // Widok zza pleców (3PP chase cam)
+        const camDist = 4.6 + Math.min(1.2, Math.abs(euc.speed) * 0.06);
+        const camHeight = 2.35 + euc.y * 0.5;
+        const desiredPos = new THREE.Vector3(
+          euc.x - fwdX * camDist,
+          camHeight,
+          euc.z - fwdZ * camDist
+        );
+        const desiredLook = new THREE.Vector3(
+          euc.x + fwdX * 4.5,
+          1.15 + euc.y * 0.4,
+          euc.z + fwdZ * 4.5
+        );
+
+        const lerpFactor = 1 - Math.exp(-9.0 * dt);
+        camPosCurrent.lerp(desiredPos, lerpFactor);
+        camLookCurrent.lerp(desiredLook, lerpFactor);
+        camera.position.copy(camPosCurrent);
+        camera.lookAt(camLookCurrent);
+      }
+
+      // Światło kierunkowe podąża za graczem, by cień pod EUC był zawsze ostry
+      sunLight.position.set(euc.x + 28, 42, euc.z + 22);
+      sunLight.target.position.set(euc.x, 0, euc.z);
+    }
+
+    // =========================================================================
+    // 7. INTERFEJS (HUD), BANERY ORAZ OBSŁUGA ZDARZEŃ
+    // =========================================================================
+    const hudSpeed = document.getElementById('hud-speed');
+    const hudPwmVal = document.getElementById('hud-pwm-val');
+    const hudPwmFill = document.getElementById('hud-pwm-fill');
+    const hudTiltBack = document.getElementById('hud-tiltback');
+    const pwmScreenAlert = document.getElementById('pwm-screen-alert');
+    const hudPitch = document.getElementById('hud-pitch');
+    const hudRoll = document.getElementById('hud-roll');
+    const hudKnee = document.getElementById('hud-knee');
+    const reticleDot = document.getElementById('reticle-dot');
+    const reticleDotRaw = document.getElementById('reticle-dot-raw');
+    const reticleDeadzone = document.getElementById('reticle-deadzone');
+
+    const hudLap = document.getElementById('hud-lap');
+    const hudTime = document.getElementById('hud-time');
+    const hudBest = document.getElementById('hud-best');
+    const hudCones = document.getElementById('hud-cones');
+    const eventBanner = document.getElementById('event-banner');
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      const cs = Math.floor((sec * 100) % 100);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+    }
+
+    function showEventBanner(msg, borderColor = '#38bdf8', duration = 2.5) {
+      eventBanner.textContent = msg;
+      eventBanner.style.borderColor = borderColor;
+      eventBanner.classList.add('visible');
+      race.bannerTimer = duration;
+    }
+
+    function updateHUD(dt) {
+      // Prędkość w km/h
+      const speedKmh = Math.round(Math.abs(euc.speed) * 3.6);
+      hudSpeed.textContent = speedKmh;
+      hudTiltBack.classList.toggle('active', euc.tiltBackActive && !euc.cutOut);
+
+      // Pasek PWM z progami kolorów (<65% zielony, 65–80% żółty, >80% czerwony)
+      const pwmPct = Math.round(euc.pwm);
+      hudPwmVal.textContent = `${pwmPct}%`;
+      hudPwmFill.style.width = `${Math.min(100, euc.pwm)}%`;
+
+      let pwmColor = 'var(--green)';
+      if (euc.pwm >= 80) pwmColor = 'var(--red)';
+      else if (euc.pwm >= 65) pwmColor = 'var(--yellow)';
+
+      hudPwmFill.style.backgroundColor = pwmColor;
+      hudPwmVal.style.color = pwmColor;
+
+      pwmScreenAlert.classList.toggle('warn', euc.pwm > 80 && euc.pwm <= 90 && !euc.cutOut);
+      pwmScreenAlert.classList.toggle('critical', euc.pwm > 90 && !euc.cutOut);
+
+      // Poziomica / krzyżyk pitch & roll
+      hudPitch.textContent = inputState.pitch.toFixed(2);
+      hudRoll.textContent = inputState.roll.toFixed(2);
+      hudKnee.textContent = `${Math.round(inputState.kneeBend * 100)}%`;
+
+      // Pozycja kropki (Roll: lewo/prawo = -X/+X, Pitch: góra/dół = -Y/+Y)
+      const xPct = 50 - inputState.roll * 40;
+      const yPct = 50 - inputState.pitch * 40;
+      reticleDot.style.left = `${THREE.MathUtils.clamp(xPct, 8, 92)}%`;
+      reticleDot.style.top = `${THREE.MathUtils.clamp(yPct, 8, 92)}%`;
+
+      const rawXPct = 50 - THREE.MathUtils.clamp(inputState.emaRoll, -1, 1) * 40;
+      const rawYPct = 50 - THREE.MathUtils.clamp(inputState.emaPitch, -1, 1) * 40;
+      reticleDotRaw.style.left = `${THREE.MathUtils.clamp(rawXPct, 8, 92)}%`;
+      reticleDotRaw.style.top = `${THREE.MathUtils.clamp(rawYPct, 8, 92)}%`;
+
+      const dzSize = Math.max(4, config.deadzone * 74);
+      reticleDeadzone.style.width = `${dzSize}px`;
+      reticleDeadzone.style.height = `${dzSize}px`;
+
+      // Telemetria okrążenia
+      hudLap.textContent = race.lap;
+      hudTime.textContent = formatTime(race.lapTime + race.penaltyTime);
+      hudBest.textContent = race.bestTime !== null ? formatTime(race.bestTime) : '--:--.--';
+      hudCones.textContent = `${race.conesHit} (+${race.penaltyTime.toFixed(1)}s)`;
+
+      if (race.bannerTimer > 0) {
+        race.bannerTimer -= dt;
+        if (race.bannerTimer <= 0) {
+          eventBanner.classList.remove('visible');
+        }
+      }
+    }
+
+    // Obsługa klawiatury i przycisków UI
+    window.addEventListener('keydown', (e) => {
+      sound.unlock();
+      inputState.keys[e.code] = true;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        resetRide(true);
+      } else if (e.code === 'KeyV') {
+        toggleCameraView();
+      } else if (e.code === 'KeyR') {
+        resetRide(true);
+      } else if (e.code === 'KeyM') {
+        toggleAudio();
+      } else if (e.code === 'Tab') {
+        e.preventDefault();
+        document.getElementById('settings-drawer').classList.toggle('open');
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      inputState.keys[e.code] = false;
+    });
+
+    function toggleCameraView() {
+      config.cameraMode = config.cameraMode === '3PP' ? 'FPV' : '3PP';
+      document.getElementById('btn-view').textContent = `Widok: ${config.cameraMode} [V]`;
+      syncEucMesh();
+    }
+
+    function toggleAudio() {
+      config.audioEnabled = !config.audioEnabled;
+      if (config.audioEnabled) sound.unlock();
+      const btn = document.getElementById('btn-audio');
+      btn.textContent = `Dźwięk: ${config.audioEnabled ? 'ON' : 'OFF'} [M]`;
+      btn.classList.toggle('active', config.audioEnabled);
+    }
+
+    document.getElementById('btn-view').addEventListener('click', toggleCameraView);
+    document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+    document.getElementById('btn-reset').addEventListener('click', () => resetRide(true));
+    document.getElementById('btn-cutout-restart').addEventListener('click', () => resetRide(true));
+    document.getElementById('btn-calibrate').addEventListener('click', startCalibration);
+    document.getElementById('btn-retry-cam').addEventListener('click', initCameraAndPose);
+
+    const settingsDrawer = document.getElementById('settings-drawer');
+    document.getElementById('btn-settings').addEventListener('click', () => settingsDrawer.classList.toggle('open'));
+    document.getElementById('btn-close-settings').addEventListener('click', () => settingsDrawer.classList.remove('open'));
+
+    // Powiązanie suwaków w panelu bocznym
+    const bindSlider = (id, valId, fmt, setter) => {
+      const el = document.getElementById(id);
+      const valEl = document.getElementById(valId);
+      el.addEventListener('input', () => {
+        const v = parseFloat(el.value);
+        setter(v);
+        valEl.textContent = fmt(v);
+      });
+    };
+
+    bindSlider('sl-pitch-sens', 'val-pitch-sens', v => v.toFixed(2), v => config.pitchSens = v);
+    bindSlider('sl-roll-sens', 'val-roll-sens', v => v.toFixed(2), v => config.rollSens = v);
+    bindSlider('sl-deadzone', 'val-deadzone', v => v.toFixed(2), v => config.deadzone = v);
+    bindSlider('sl-ema', 'val-ema', v => v.toFixed(2), v => config.emaAlpha = v);
+    bindSlider('sl-max-speed', 'val-max-speed', v => `${Math.round(v)} km/h`, v => config.maxSpeedKmh = v);
+
+    document.getElementById('chk-invert-roll').addEventListener('change', (e) => {
+      config.invertRoll = e.target.checked;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // 8. GŁÓWNA PĘTLA SYMULACJI
+    // =========================================================================
+    let lastFrameTime = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+      const nowSec = now / 1000;
+
+      // 1. Detekcja pozy wideo + kalibracja + wygładzanie sygnałów
+      processPoseFrame();
+      updateCalibration();
+      updateControlInputs(dt);
+
+      // 2. Fizyka EUC i model PWM
+      updatePhysics(dt, nowSec);
+
+      // 3. Logika toru testowego, kolizje z pachołkami, czas okrążenia
+      updateTrackLogic(dt);
+
+      // 4. Dźwięk PWM i silnika
+      sound.update(Math.abs(euc.speed), euc.pwm, nowSec);
+
+      // 5. Kamera 3D i render
+      updateCamera(dt);
+      updateHUD(dt);
+      renderer.render(scene, camera);
+    }
+
+    // Start kamery, reset pozycji startowej i uruchomienie pętli 60 FPS
+    resetRide(false);
+    initCameraAndPose();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
